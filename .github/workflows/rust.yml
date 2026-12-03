@@ -154,6 +154,31 @@ jobs:
       - name: Run tests with Clarabel on WASM
         run: wasm-pack test --node --no-default-features --features clarabel
 
+  test-feasible:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build feasible
+        run: cargo build --no-default-features --features feasible --tests
+      - name: Run tests with feasible
+        run: cargo test --no-default-features --features feasible
+
+  test-feasible-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: install deps
+        run: NO_CPLEX=true ./build/setup.sh && ./build/postsetup.sh
+      - name: Run tests with feasible on WASM
+        run: wasm-pack test --node --no-default-features --features feasible
+
   bench:
     runs-on: ubuntu-latest
     steps:

@@ -41,6 +41,10 @@ pub mod lp_solvers;
 #[cfg_attr(docsrs, doc(cfg(feature = "clarabel")))]
 pub mod clarabel;
 
+#[cfg(feature = "feasible")]
+#[cfg_attr(docsrs, doc(cfg(feature = "feasible")))]
+pub mod feasible;
+
 /// An entity that is able to solve linear problems
 pub trait Solver {
     /// The internal model type used by the solver

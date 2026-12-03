@@ -108,6 +108,21 @@ pub use solvers::coin_cbc::coin_cbc as default_solver;
 )))]
 #[cfg(feature = "cplex-rs")]
 pub use solvers::cplex::cplex as default_solver;
+#[cfg(not(any(
+    feature = "coin_cbc",
+    feature = "microlp",
+    feature = "lpsolve",
+    feature = "highs",
+    feature = "scip",
+    feature = "cplex-rs",
+    feature = "clarabel",
+)))]
+#[cfg(feature = "feasible")]
+/// When the "feasible" cargo feature is present and no higher-priority solver is enabled, feasible is used as the default solver
+pub use solvers::feasible::feasible as default_solver;
+#[cfg_attr(docsrs, doc(cfg(feature = "feasible")))]
+#[cfg(feature = "feasible")]
+pub use solvers::feasible::feasible;
 #[cfg(feature = "highs")]
 #[cfg_attr(docsrs, doc(cfg(feature = "highs")))]
 pub use solvers::highs::highs;
@@ -157,6 +172,8 @@ pub use variable::{ProblemVariables, Variable, VariableDefinition, variable};
     feature = "lpsolve",
     feature = "highs",
     feature = "scip",
+    feature = "clarabel",
+    feature = "feasible",
 )))]
 #[cfg(feature = "lp-solvers")]
 /// Default solvers for the 'lp-solvers' feature: a solver that calls Cbc as an external command
@@ -174,6 +191,7 @@ pub const default_solver: LpSolver<
     feature = "scip",
     feature = "cplex-rs",
     feature = "clarabel",
+    feature = "feasible",
 )))]
 compile_error!(
     "No solver available. \
