@@ -4,13 +4,15 @@ use std::time::Duration;
 
 use microlp::{Error, SolveOptions, TerminationReason};
 
+use crate::affine_expression_trait::IntoAffineExpression;
 use crate::solvers::MipGapError;
 use crate::variable::{UnsolvedProblem, VariableDefinition};
 use crate::{Constraint, Variable, WithInitialSolution, WithMipGap};
 use crate::{
     constraint::ConstraintReference,
     solvers::{
-        ObjectiveDirection, ResolutionError, Solution, SolutionStatus, SolverModel, WithTimeLimit,
+        DualValues, ModelWithSOS1, ObjectiveDirection, ResolutionError, Solution, SolutionStatus,
+        SolutionWithDual, SolverModel, WithTimeLimit,
     },
 };
 
@@ -27,7 +29,6 @@ pub fn microlp(to_solve: UnsolvedProblem) -> MicroLpProblem {
         ObjectiveDirection::Minimisation => microlp::OptimizationDirection::Minimize,
     });
     let mut initial_solution = Vec::with_capacity(variables.initial_solution_len());
-    let mut construction_error = None;
     let variables: Vec<microlp::Variable> = variables
         .iter_variables_with_def()
         .map(
@@ -43,41 +44,10 @@ pub fn microlp(to_solve: UnsolvedProblem) -> MicroLpProblem {
             )| {
                 let coeff = *objective.linear.coefficients.get(&var).unwrap_or(&0.);
                 let microlp_var = if is_integer {
-                    let min = if min == f64::NEG_INFINITY {
-                        Some(i32::MIN)
-                    } else {
-                        let min = min.ceil();
-                        (i32::MIN as f64..=i32::MAX as f64)
-                            .contains(&min)
-                            .then_some(min as i32)
-                    };
-                    let max = if max == f64::INFINITY {
-                        Some(i32::MAX)
-                    } else {
-                        let max = max.floor();
-                        (i32::MIN as f64..=i32::MAX as f64)
-                            .contains(&max)
-                            .then_some(max as i32)
-                    };
-
-                    match (min, max) {
-                        (Some(min), Some(max)) if min <= max => {
-                            problem.add_integer_var(coeff, (min, max))
-                        }
-                        (Some(_), Some(_)) => {
-                            construction_error.get_or_insert(ResolutionError::Infeasible);
-                            problem.add_integer_var(coeff, (0, 0))
-                        }
-                        _ => {
-                            construction_error.get_or_insert_with(|| {
-                                ResolutionError::Str(
-                                    "Microlp only supports integer bounds within the i32 range"
-                                        .to_string(),
-                                )
-                            });
-                            problem.add_integer_var(coeff, (0, 0))
-                        }
-                    }
+                    // microlp tightens fractional bounds inward to integers
+                    // and reports a range with no integer as infeasible when
+                    // the problem is solved, not when the variable is added.
+                    problem.add_integer_var(coeff, (min, max))
                 } else {
                     problem.add_var(coeff, (min, max))
                 };
@@ -91,12 +61,11 @@ pub fn microlp(to_solve: UnsolvedProblem) -> MicroLpProblem {
     MicroLpProblem {
         problem,
         variables,
-        n_constraints: 0,
+        constraints: Vec::new(),
         mip_gap: None,
         time_limit: None,
         presolve: true,
         initial_solution: (!initial_solution.is_empty()).then_some(initial_solution),
-        construction_error,
     }
 }
 
@@ -104,12 +73,21 @@ pub fn microlp(to_solve: UnsolvedProblem) -> MicroLpProblem {
 pub struct MicroLpProblem {
     problem: microlp::Problem,
     variables: Vec<microlp::Variable>,
-    n_constraints: usize,
+    constraints: Vec<ConstraintDual>,
     mip_gap: Option<f32>,
     time_limit: Option<f64>,
     presolve: bool,
     initial_solution: Option<Vec<(microlp::Variable, f64)>>,
-    construction_error: Option<ResolutionError>,
+}
+
+/// The microlp handle and scale factor for one constraint's shadow price.
+#[derive(Clone, Copy)]
+struct ConstraintDual {
+    /// Constraint handle returned by microlp.
+    constraint: microlp::Constraint,
+    /// Multiplier converting microlp's dual value to good_lp's shadow price
+    /// (`-1.` for `>=`, `1.` for `<=` and `==`).
+    scale: f64,
 }
 
 impl MicroLpProblem {
@@ -141,9 +119,6 @@ impl SolverModel for MicroLpProblem {
     type Error = ResolutionError;
 
     fn solve(self) -> Result<Self::Solution, Self::Error> {
-        if let Some(error) = self.construction_error {
-            return Err(error);
-        }
         let mut opts = SolveOptions::default();
         opts.mip_gap = self.mip_gap.unwrap_or(0.0) as f64;
         opts.time_limit = self.time_limit.map(Duration::from_secs_f64);
@@ -161,23 +136,34 @@ impl SolverModel for MicroLpProblem {
         Ok(MicroLpSolution {
             solution,
             variables: self.variables,
+            constraints: self.constraints,
         })
     }
 
     fn add_constraint(&mut self, constraint: Constraint) -> ConstraintReference {
-        let index = self.n_constraints;
+        let index = self.constraints.len();
         let op = if constraint.is_equality() {
             microlp::ComparisonOp::Eq
         } else {
             microlp::ComparisonOp::Le
+        };
+        // good_lp stores `lhs >= rhs` as `rhs - lhs <= 0` and gives microlp
+        // that `<=` form. microlp's dual is the objective change per unit
+        // increase of microlp's right-hand side; good_lp's shadow price is
+        // per unit increase of `rhs`. Increasing `rhs` by 1 decreases
+        // microlp's right-hand side by 1, so `>=` constraints use `-1.`.
+        let scale = if constraint.is_greater_than_or_equal() {
+            -1.
+        } else {
+            1.
         };
         let constant = -constraint.expression.constant;
         let mut linear_expr = microlp::LinearExpr::empty();
         for (var, coefficient) in constraint.expression.linear.coefficients {
             linear_expr.add(self.variables[var.index()], coefficient);
         }
-        self.problem.add_constraint(linear_expr, op, constant);
-        self.n_constraints += 1;
+        let constraint = self.problem.add_constraint(linear_expr, op, constant);
+        self.constraints.push(ConstraintDual { constraint, scale });
         ConstraintReference { index }
     }
 
@@ -201,6 +187,23 @@ impl WithInitialSolution for MicroLpProblem {
     }
 }
 
+/// microlp enforces SOS type 1 constraints during the solve, the same way it
+/// enforces integer variables.
+///
+/// Every variable in the constraint must have finite lower and upper bounds.
+/// Otherwise, [`SolverModel::solve`] returns an error. A variable in the
+/// constraint that is zero in the solution is reported as microlp computed
+/// it, so its value can be something like `1e-9` instead of exactly `0`.
+impl ModelWithSOS1 for MicroLpProblem {
+    fn add_sos1<I: IntoAffineExpression>(&mut self, variables_and_weights: I) {
+        let mut members = microlp::LinearExpr::empty();
+        for (var, weight) in variables_and_weights.linear_coefficients() {
+            members.add(self.variables[var.index()], weight);
+        }
+        self.problem.add_sos1_constraint(members);
+    }
+}
+
 impl From<microlp::Error> for ResolutionError {
     fn from(microlp_error: Error) -> Self {
         match microlp_error {
@@ -219,6 +222,7 @@ impl From<microlp::Error> for ResolutionError {
 pub struct MicroLpSolution {
     solution: microlp::Solution,
     variables: Vec<microlp::Variable>,
+    constraints: Vec<ConstraintDual>,
 }
 
 impl MicroLpSolution {
@@ -248,6 +252,26 @@ impl Solution for MicroLpSolution {
     }
 }
 
+/// microlp has dual values for a problem without integer variables and
+/// without special ordered sets. For any other problem, [`DualValues::dual`]
+/// returns `NaN`.
+impl<'a> SolutionWithDual<'a> for MicroLpSolution {
+    type Dual = &'a MicroLpSolution;
+
+    fn compute_dual(&'a mut self) -> &'a MicroLpSolution {
+        self
+    }
+}
+
+impl DualValues for &MicroLpSolution {
+    fn dual(&self, constraint: ConstraintReference) -> f64 {
+        let ConstraintDual { constraint, scale } = self.constraints[constraint.index];
+        self.solution
+            .dual(constraint)
+            .map_or(f64::NAN, |dual| dual * scale)
+    }
+}
+
 impl WithMipGap for MicroLpProblem {
     fn mip_gap(&self) -> Option<f32> {
         self.mip_gap
@@ -269,9 +293,13 @@ impl WithMipGap for MicroLpProblem {
 mod tests {
     use crate::{
         Expression, ResolutionError, Solution, SolverModel,
-        solvers::{SolutionStatus, WithInitialSolution, WithMipGap, WithTimeLimit},
+        solvers::{
+            DualValues, ModelWithSOS1, SolutionStatus, SolutionWithDual, WithInitialSolution,
+            WithMipGap, WithTimeLimit,
+        },
         variable, variables,
     };
+    use float_eq::assert_float_eq;
 
     use super::microlp;
 
@@ -332,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_integer_bounds_outside_microlps_domain() {
+    fn accepts_integer_bounds_outside_the_i32_range() {
         let mut vars = variables!();
         let x = vars.add(
             variable()
@@ -340,10 +368,68 @@ mod tests {
                 .clamp(i32::MAX as f64 + 1.0, i32::MAX as f64 + 2.0),
         );
 
+        let solution = vars.minimise(x).using(microlp).solve().unwrap();
+
+        assert_eq!(solution.value(x), i32::MAX as f64 + 1.0);
+    }
+
+    #[test]
+    fn an_integer_variable_without_an_upper_bound_can_be_unbounded() {
+        let mut vars = variables!();
+        let x = vars.add(variable().integer().min(0));
+
         assert!(matches!(
-            vars.minimise(x).using(microlp).solve(),
-            Err(ResolutionError::Str(message)) if message.contains("i32 range")
+            vars.maximise(x).using(microlp).solve(),
+            Err(ResolutionError::Unbounded)
         ));
+    }
+
+    #[test]
+    fn can_solve_with_sos1() {
+        let mut vars = variables!();
+        let x = vars.add(variable().clamp(0, 2));
+        let y = vars.add(variable().clamp(0, 3));
+        let z = vars.add(variable().integer().clamp(0, 2));
+        // Without SOS1, every variable would be at its upper bound.
+        let solution = vars
+            .maximise(x + y + z)
+            .using(microlp)
+            .with_sos1(x + 2 * y + 3 * z)
+            .solve()
+            .unwrap();
+
+        assert!(matches!(solution.status(), SolutionStatus::Optimal));
+        assert_float_eq!(solution.value(x), 0., abs <= 1e-7);
+        assert_float_eq!(solution.value(y), 3., abs <= 1e-7);
+        assert_float_eq!(solution.value(z), 0., abs <= 1e-7);
+    }
+
+    #[test]
+    fn rejects_a_set_whose_variable_has_no_upper_bound() {
+        let mut vars = variables!();
+        let x = vars.add(variable().min(0));
+        let y = vars.add(variable().clamp(0, 3));
+
+        let result = vars
+            .maximise(y - x)
+            .using(microlp)
+            .with_sos1(x + 2 * y)
+            .solve();
+
+        assert!(matches!(result, Err(ResolutionError::Str(_))));
+    }
+
+    #[test]
+    fn has_no_dual_values_with_integer_variables() {
+        let mut vars = variables!();
+        let x = vars.add(variable().integer().clamp(0, 10));
+        let mut model = vars.maximise(x).using(microlp);
+        let limit = model.add_constraint((2 * x) << 7);
+
+        let mut solution = model.solve().unwrap();
+
+        assert_eq!(solution.value(x), 3.);
+        assert!(solution.compute_dual().dual(limit).is_nan());
     }
 
     #[test]

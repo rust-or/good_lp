@@ -189,4 +189,5 @@ macro_rules! dual_test {
 dual_test!(
     ["highs", good_lp::highs]
     ["clarabel", good_lp::clarabel]
+    ["microlp", good_lp::microlp]
 );
