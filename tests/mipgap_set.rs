@@ -13,6 +13,9 @@ use good_lp::highs;
 #[cfg(feature = "microlp")]
 use good_lp::microlp;
 
+#[cfg(feature = "feasible")]
+use good_lp::feasible;
+
 #[cfg(feature = "lp-solvers")]
 use good_lp::{LpSolver, solvers::lp_solvers::GlpkSolver};
 
@@ -60,4 +63,10 @@ fn mipgap_set_lp_solvers() {
 #[test]
 fn mipgap_set_microlp() {
     generic_mipgap_set(microlp);
+}
+
+#[cfg(feature = "feasible")]
+#[test]
+fn mipgap_set_feasible() {
+    generic_mipgap_set(feasible);
 }

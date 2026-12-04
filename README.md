@@ -95,6 +95,7 @@ you can also activate other solvers using cargo features.
 | [`scip`][scip]         | ✅                | ✅              | ✅²                    | ✅   | ❌   |
 | [`cplex-rs`][cplex]    | ✅                | ❌              | ✅³                    | ✅   | ❌   |
 | [`clarabel`][clarabel] | ❌                | ✅              | ✅                     | ✅   | ✅   |
+| [`feasible`][feasible] | ✅                | ✅              | ✅                     | ✅   | ✅   |
 
 - \* *no C compiler*: builds with only cargo, without requiring you to install a C compiler
 - \* *no additional libs*: works without additional libraries at runtime, all the dependencies are statically linked
@@ -225,6 +226,14 @@ It does implement the [SolutionWithDual](https://docs.rs/good_lp/latest/good_lp/
 trait, which allows you to access the dual values of the constraints (the shadow prices).
 
 [clarabel]: https://github.com/oxfordcontrol/Clarabel.rs
+
+### [feasible][feasible]
+
+**feasible** is a pure-Rust (`#![forbid(unsafe_code)]`, MIT OR Apache-2.0) linear and mixed-integer programming solver with no C/FFI dependencies.
+
+It supports continuous and integer variables, parallel branch-and-bound, dual values ([SolutionWithDual](https://docs.rs/good_lp/latest/good_lp/solvers/trait.SolutionWithDual.html)), time limits, MIP gaps, initial solutions, and WebAssembly (`wasm32-unknown-unknown`) targets.
+
+[feasible]: https://github.com/cgaray/feasible
 
 ## Variable types
 
