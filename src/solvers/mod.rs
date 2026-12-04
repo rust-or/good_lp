@@ -409,6 +409,56 @@ pub trait ModelWithSOS1 {
     }
 }
 
+/// A model that supports [SOS type 2](https://en.wikipedia.org/wiki/Special_ordered_set) constraints.
+#[allow(clippy::upper_case_acronyms)]
+pub trait ModelWithSOS2 {
+    /// Adds an SOS type 2 constraint: at most two variables from the given set can be non-zero,
+    /// and those two must be next to each other in the order given by their weights (their
+    /// coefficients in `variables_and_weights`).
+    ///
+    /// This is the usual way to model a non-convex piecewise-linear function: give each of its
+    /// points a variable between 0 and 1, make those variables sum to 1, and add an SOS type 2
+    /// constraint on them so that the solution lies on a single segment.
+    ///
+    /// ```
+    /// use good_lp::*;
+    /// # // Not all solvers support SOS constraints
+    /// # #[cfg(any(feature = "lpsolve", feature = "coin_cbc", feature = "microlp"))] {
+    /// # let solver = default_solver;
+    /// // A piecewise-linear cost function through (0, 0), (1, 3), (2, 1), and (3, 4)
+    /// variables! {problem:
+    ///     0 <= a <= 1;
+    ///     0 <= b <= 1;
+    ///     0 <= c <= 1;
+    ///     0 <= d <= 1;
+    /// }
+    /// let x = b + 2 * c + 3 * d;
+    /// let cost = 3 * b + c + 4 * d;
+    /// let solution = problem
+    ///     .minimise(cost.clone())
+    ///     .using(solver)
+    ///     .with(constraint!(a + b + c + d == 1))
+    ///     .with(constraint!(x == 1.5)) // ask for the cost at x = 1.5
+    ///     .with_sos2(a + 2 * b + 3 * c + 4 * d) // the weights give the order of the points
+    ///     .solve().unwrap();
+    /// // The cost at x = 1.5 is 2, halfway between (1, 3) and (2, 1).
+    /// // Without the SOS type 2 constraint, the solver would mix (0, 0) and (2, 1)
+    /// // and report 0.75, a cost the function never has.
+    /// assert!((solution.eval(&cost) - 2.).abs() < 1e-6);
+    /// # }
+    /// ```
+    fn add_sos2<I: IntoAffineExpression>(&mut self, variables_and_weights: I);
+
+    /// See [ModelWithSOS2::add_sos2]
+    fn with_sos2<I: IntoAffineExpression>(mut self, variables_and_weights: I) -> Self
+    where
+        Self: Sized,
+    {
+        self.add_sos2(variables_and_weights);
+        self
+    }
+}
+
 /// A model that supports setting the MIP gap
 ///
 /// Setting the MIP gap lets the solver stop once it can prove that the solution
