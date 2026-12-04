@@ -145,9 +145,9 @@ pub use solvers::scip::scip;
 pub use solvers::scip::scip as default_solver;
 
 pub use solvers::{
-    DualValues, ModelWithSOS1, ObjectiveDirection, ResolutionError, Solution, SolutionStatus,
-    SolutionWithDual, Solver, SolverModel, StaticSolver, WithInitialSolution, WithMipGap,
-    WithTimeLimit, solver_name,
+    DualValues, ModelWithSOS1, ModelWithSOS2, ObjectiveDirection, ResolutionError, Solution,
+    SolutionStatus, SolutionWithDual, Solver, SolverModel, StaticSolver, WithInitialSolution,
+    WithMipGap, WithTimeLimit, solver_name,
 };
 pub use variable::{ProblemVariables, Variable, VariableDefinition, variable};
 

@@ -6,7 +6,8 @@ use crate::solvers::{
 use crate::variable::UnsolvedProblem;
 use crate::{Constraint, Variable};
 use crate::{
-    ModelWithSOS1, affine_expression_trait::IntoAffineExpression, constraint::ConstraintReference,
+    ModelWithSOS1, ModelWithSOS2, affine_expression_trait::IntoAffineExpression,
+    constraint::ConstraintReference,
 };
 use lpsolve::{ConstraintType, Problem, SOSType, SolveStatus};
 use std::convert::TryInto;
@@ -173,6 +174,12 @@ impl LpSolveProblem {
 impl ModelWithSOS1 for LpSolveProblem {
     fn add_sos1<I: IntoAffineExpression>(&mut self, variables: I) {
         self.add_sos(variables, SOSType::Type1);
+    }
+}
+
+impl ModelWithSOS2 for LpSolveProblem {
+    fn add_sos2<I: IntoAffineExpression>(&mut self, variables: I) {
+        self.add_sos(variables, SOSType::Type2);
     }
 }
 

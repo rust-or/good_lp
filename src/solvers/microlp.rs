@@ -11,8 +11,8 @@ use crate::{Constraint, Variable, WithInitialSolution, WithMipGap};
 use crate::{
     constraint::ConstraintReference,
     solvers::{
-        DualValues, ModelWithSOS1, ObjectiveDirection, ResolutionError, Solution, SolutionStatus,
-        SolutionWithDual, SolverModel, WithTimeLimit,
+        DualValues, ModelWithSOS1, ModelWithSOS2, ObjectiveDirection, ResolutionError, Solution,
+        SolutionStatus, SolutionWithDual, SolverModel, WithTimeLimit,
     },
 };
 
@@ -105,6 +105,19 @@ impl MicroLpProblem {
         self.presolve = presolve;
         self
     }
+
+    /// Converts variables and weights into the `microlp::LinearExpr` expected
+    /// by microlp's `add_sos1_constraint` and `add_sos2_constraint`.
+    fn sos_members<I: IntoAffineExpression>(
+        &self,
+        variables_and_weights: I,
+    ) -> microlp::LinearExpr {
+        let mut members = microlp::LinearExpr::empty();
+        for (var, weight) in variables_and_weights.linear_coefficients() {
+            members.add(self.variables[var.index()], weight);
+        }
+        members
+    }
 }
 
 impl WithTimeLimit for MicroLpProblem {
@@ -196,11 +209,23 @@ impl WithInitialSolution for MicroLpProblem {
 /// it, so its value can be something like `1e-9` instead of exactly `0`.
 impl ModelWithSOS1 for MicroLpProblem {
     fn add_sos1<I: IntoAffineExpression>(&mut self, variables_and_weights: I) {
-        let mut members = microlp::LinearExpr::empty();
-        for (var, weight) in variables_and_weights.linear_coefficients() {
-            members.add(self.variables[var.index()], weight);
-        }
+        let members = self.sos_members(variables_and_weights);
         self.problem.add_sos1_constraint(members);
+    }
+}
+
+/// microlp enforces SOS type 2 constraints during the solve, the same way it
+/// enforces integer variables.
+///
+/// Every variable in the constraint must have finite lower and upper bounds,
+/// and all weights must be distinct because they order the variables.
+/// Otherwise, [`SolverModel::solve`] returns an error. A variable in the
+/// constraint that is zero in the solution is reported as microlp computed
+/// it, so its value can be something like `1e-9` instead of exactly `0`.
+impl ModelWithSOS2 for MicroLpProblem {
+    fn add_sos2<I: IntoAffineExpression>(&mut self, variables_and_weights: I) {
+        let members = self.sos_members(variables_and_weights);
+        self.problem.add_sos2_constraint(members);
     }
 }
 
@@ -294,8 +319,8 @@ mod tests {
     use crate::{
         Expression, ResolutionError, Solution, SolverModel,
         solvers::{
-            DualValues, ModelWithSOS1, SolutionStatus, SolutionWithDual, WithInitialSolution,
-            WithMipGap, WithTimeLimit,
+            DualValues, ModelWithSOS1, ModelWithSOS2, SolutionStatus, SolutionWithDual,
+            WithInitialSolution, WithMipGap, WithTimeLimit,
         },
         variable, variables,
     };
@@ -405,6 +430,35 @@ mod tests {
     }
 
     #[test]
+    fn can_solve_with_sos2() {
+        // Piecewise-linear cost through (0, 0), (1, 3), (2, 1), and (3, 4),
+        // with one variable per point. At x = 1.5 the cost is 2, halfway
+        // between (1, 3) and (2, 1); without the SOS2 constraint, the solver
+        // would mix (0, 0) and (2, 1) for a cost of 0.75.
+        let costs = [0., 3., 1., 4.];
+        let mut vars = variables!();
+        let points = vars.add_vector(variable().clamp(0, 1), costs.len());
+        let weighted = |weights: [f64; 4]| -> Expression {
+            points.iter().zip(weights).map(|(&p, w)| w * p).sum()
+        };
+        let cost = weighted(costs);
+        let mut model = vars.minimise(cost.clone()).using(microlp);
+        model.add_constraint(weighted([1.; 4]).eq(1));
+        model.add_constraint(weighted([0., 1., 2., 3.]).eq(1.5));
+        // Add the points out of order on purpose: the SOS2 order comes from
+        // the weights, not the order in which the variables are given.
+        model.add_sos2(points[2] * 3 + points[0] + points[3] * 4 + points[1] * 2);
+
+        let solution = model.solve().unwrap();
+
+        assert_float_eq!(solution.eval(&cost), 2., abs <= 1e-6);
+        assert_float_eq!(solution.value(points[0]), 0., abs <= 1e-7);
+        assert_float_eq!(solution.value(points[1]), 0.5, abs <= 1e-6);
+        assert_float_eq!(solution.value(points[2]), 0.5, abs <= 1e-6);
+        assert_float_eq!(solution.value(points[3]), 0., abs <= 1e-7);
+    }
+
+    #[test]
     fn rejects_a_set_whose_variable_has_no_upper_bound() {
         let mut vars = variables!();
         let x = vars.add(variable().min(0));
@@ -414,6 +468,20 @@ mod tests {
             .maximise(y - x)
             .using(microlp)
             .with_sos1(x + 2 * y)
+            .solve();
+
+        assert!(matches!(result, Err(ResolutionError::Str(_))));
+    }
+
+    #[test]
+    fn rejects_a_set_of_type_2_with_a_repeated_weight() {
+        let mut vars = variables!();
+        let points = vars.add_vector(variable().clamp(0, 1), 3);
+
+        let result = vars
+            .maximise(points[0] + points[1] + points[2])
+            .using(microlp)
+            .with_sos2(points[0] + points[1] + 2 * points[2])
             .solve();
 
         assert!(matches!(result, Err(ResolutionError::Str(_))));
