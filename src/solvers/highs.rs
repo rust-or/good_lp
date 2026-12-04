@@ -472,12 +472,21 @@ mod tests {
 
     #[test]
     fn can_solve_with_gap_limit() {
+        let gap = 0.5;
         let (status_optimal, value_optimal) = knapsack_value(None);
-        let (status_suboptimal, value_suboptimal) = knapsack_value(Some(0.5));
+        let (status_with_gap, value_with_gap) = knapsack_value(Some(gap));
 
         assert!(matches!(status_optimal, SolutionStatus::Optimal));
-        assert!(matches!(status_suboptimal, SolutionStatus::GapLimit));
-        assert!(value_suboptimal < value_optimal);
+        // HiGHS can find the best solution before proving it is optimal.
+        assert!(matches!(
+            status_with_gap,
+            SolutionStatus::GapLimit | SolutionStatus::Optimal
+        ));
+        let relative_gap = (value_optimal - value_with_gap) / value_with_gap.abs();
+        assert!(
+            (-1e-8..=f64::from(gap) + 1e-8).contains(&relative_gap),
+            "objective {value_with_gap} is outside the gap limit {gap} for optimum {value_optimal}"
+        );
     }
 
     fn knapsack_value(mipgap: Option<f32>) -> (SolutionStatus, f64) {

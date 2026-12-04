@@ -266,8 +266,7 @@ pub enum SolutionStatus {
     /// The solution is not optimal and it was obtained because the time limit
     /// was reached
     TimeLimit,
-    /// The solution is not optimal and it was obtained because the gap limit
-    /// was reached
+    /// The solver reached the gap limit before proving optimality.
     GapLimit,
 }
 
@@ -413,9 +412,9 @@ pub trait ModelWithSOS1 {
 
 /// A model that supports setting the MIP gap
 ///
-/// Setting the MIP gap can cause the solver to return a solution faster at the
-/// expense of being suboptimal within a specified tolerance.  Solvers vary in
-/// their definition of the relative MIP gap but common definitions are
+/// Setting the MIP gap lets the solver stop once it can prove that the solution
+/// is within a specified tolerance of the optimum. Solvers vary in their
+/// definition of the relative MIP gap but common definitions are
 ///
 /// |UpperBound - LowerBound| / |UpperBound| *or* |UpperBound - LowerBound| / |LowerBound|
 ///
@@ -467,12 +466,13 @@ pub trait WithMipGap {
     ///
     /// let budget: f64 = 25.0;
     ///
+    /// let gap = 0.5;
     /// let value_optimal = knapsack_value(solver, &objects, budget, None);
-    /// let value_suboptimal = knapsack_value(solver, &objects, budget, Some(0.5));
+    /// let value_with_gap = knapsack_value(solver, &objects, budget, Some(gap));
     ///
-    /// // NOTE: this assertion may fail if the solver finds an optimal solution
-    /// // before it checks the MIP gap
-    /// assert!(value_suboptimal < value_optimal);
+    /// // The solver can find an optimal solution even with a nonzero gap limit.
+    /// let relative_loss = (value_optimal - value_with_gap) / value_optimal;
+    /// assert!((-1e-8..=f64::from(gap) + 1e-8).contains(&relative_loss));
     ///
     /// fn knapsack_value<S>(
     ///     solver: S,
@@ -503,11 +503,11 @@ pub trait WithMipGap {
     ///     model.add_constraint(constraint.leq(budget));
     ///
     ///     let solution = model.solve().unwrap();
-    ///     // The solution status indicates if the solution is optimal
+    ///     // The solution status indicates whether the solver proved optimality.
     ///     if mipgap.is_none() {
     ///         assert!(matches!(solution.status(), SolutionStatus::Optimal));
     ///     } else {
-    ///         assert!(matches!(solution.status(), SolutionStatus::GapLimit));
+    ///         assert!(matches!(solution.status(), SolutionStatus::GapLimit | SolutionStatus::Optimal));
     ///     }
     ///
     ///     // For this example we're interested only in the total value, not in the objects selected
