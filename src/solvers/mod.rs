@@ -336,7 +336,6 @@ pub trait DualValues {
 /// # // These solvers do not support dual values
 /// # #[cfg(not(any(
 /// #     feature = "coin_cbc",
-/// #     feature = "microlp",
 /// #     feature = "lpsolve",
 /// #     feature = "lp-solvers",
 /// #     feature = "scip",
@@ -383,7 +382,7 @@ pub trait ModelWithSOS1 {
     /// ```
     /// use good_lp::*;
     /// # // Not all solvers support SOS constraints
-    /// # #[cfg(any(feature = "lpsolve", feature = "coin_cbc"))] {
+    /// # #[cfg(any(feature = "lpsolve", feature = "coin_cbc", feature = "microlp"))] {
     /// # let solver = default_solver;
     /// variables! {problem:
     ///     0 <= x <= 2;

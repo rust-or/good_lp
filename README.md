@@ -145,6 +145,14 @@ Microlp is a fork of [minilp](https://docs.rs/minilp), a pure rust solver, which
 Microlp is written in pure rust, so you can use it without having to install a C compiler on your machine,
 or having to install any external library, but it is slower than other solvers.
 
+It supports special ordered sets of type 1 through the
+[ModelWithSOS1](https://docs.rs/good_lp/latest/good_lp/solvers/trait.ModelWithSOS1.html) trait.
+It also implements the
+[SolutionWithDual](https://docs.rs/good_lp/latest/good_lp/solvers/trait.SolutionWithDual.html)
+trait, which gives you the dual values of the constraints (the shadow prices).
+Microlp has dual values only for problems with no integer variables and no special
+ordered sets; for other problems, `DualValues::dual` returns `NaN`.
+
 It performs very poorly when compiled in debug mode, so be sure to compile your code
 in `--release` mode when solving large problems. This solver can compile to WASM targets.
 
