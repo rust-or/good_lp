@@ -6,7 +6,8 @@ use crate::solvers::{
 use crate::variable::UnsolvedProblem;
 use crate::{Constraint, Variable};
 use crate::{
-    ModelWithSOS1, affine_expression_trait::IntoAffineExpression, constraint::ConstraintReference,
+    ModelWithSOS1, ModelWithSOS2, affine_expression_trait::IntoAffineExpression,
+    constraint::ConstraintReference,
 };
 use lpsolve::{ConstraintType, Problem, SOSType, SolveStatus};
 use std::convert::TryInto;
@@ -135,27 +136,50 @@ impl WithTimeLimit for LpSolveProblem {
     }
 }
 
-impl ModelWithSOS1 for LpSolveProblem {
-    fn add_sos1<I: IntoAffineExpression>(&mut self, variables: I) {
-        let iter = variables.linear_coefficients().into_iter();
+impl LpSolveProblem {
+    /// Adds a special ordered set of type `sos_type` over the given variables.
+    fn add_sos<I: IntoAffineExpression>(&mut self, variables_and_weights: I, sos_type: SOSType) {
+        let iter = variables_and_weights.linear_coefficients().into_iter();
         let (len, _) = iter.size_hint();
         let mut weights = Vec::with_capacity(len);
-        let mut variables = Vec::with_capacity(len);
+        let mut columns = Vec::with_capacity(len);
         for (var, weight) in iter {
             weights.push(weight);
-            variables.push(var.index().try_into().expect("too many vars"));
+            columns.push(col_num(var));
         }
+        // lp_solve returns a wrong solution when a variable of a set has no
+        // coefficient in any constraint, so the variables of the set are also
+        // given a constraint that restricts nothing.
+        let mut coeffs: Vec<f64> = vec![0.; self.0.num_cols() as usize + 1];
+        for &column in &columns {
+            coeffs[column as usize] = 1.;
+        }
+        let infinity = self.0.get_infinite();
+        let added = self
+            .0
+            .add_constraint(coeffs.as_mut_slice(), infinity, ConstraintType::Le);
+        assert!(added.is_ok(), "could not add constraint. memory error.");
         let name = CString::new("sos").unwrap();
-        debug_assert_eq!(
-            self.0.add_sos_constraint(
-                &name,
-                SOSType::Type1,
-                1,
-                weights.as_mut_slice(),
-                variables.as_mut_slice(),
-            ),
-            Ok(())
+        let added = self.0.add_sos_constraint(
+            &name,
+            sos_type,
+            1,
+            weights.as_mut_slice(),
+            columns.as_mut_slice(),
         );
+        assert!(added.is_ok(), "could not add the SOS constraint");
+    }
+}
+
+impl ModelWithSOS1 for LpSolveProblem {
+    fn add_sos1<I: IntoAffineExpression>(&mut self, variables: I) {
+        self.add_sos(variables, SOSType::Type1);
+    }
+}
+
+impl ModelWithSOS2 for LpSolveProblem {
+    fn add_sos2<I: IntoAffineExpression>(&mut self, variables: I) {
+        self.add_sos(variables, SOSType::Type2);
     }
 }
 

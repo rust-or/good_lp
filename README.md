@@ -145,8 +145,9 @@ Microlp is a fork of [minilp](https://docs.rs/minilp), a pure rust solver, which
 Microlp is written in pure rust, so you can use it without having to install a C compiler on your machine,
 or having to install any external library, but it is slower than other solvers.
 
-It supports special ordered sets of type 1 through the
-[ModelWithSOS1](https://docs.rs/good_lp/latest/good_lp/solvers/trait.ModelWithSOS1.html) trait.
+It supports special ordered sets of type 1 and 2 through the
+[ModelWithSOS1](https://docs.rs/good_lp/latest/good_lp/solvers/trait.ModelWithSOS1.html) and
+[ModelWithSOS2](https://docs.rs/good_lp/latest/good_lp/solvers/trait.ModelWithSOS2.html) traits.
 It also implements the
 [SolutionWithDual](https://docs.rs/good_lp/latest/good_lp/solvers/trait.SolutionWithDual.html)
 trait, which gives you the dual values of the constraints (the shadow prices).

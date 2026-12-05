@@ -9,7 +9,8 @@ use coin_cbc::{
 };
 
 use crate::solvers::{
-    MipGapError, ModelWithSOS1, SolutionStatus, WithInitialSolution, WithMipGap, WithTimeLimit,
+    MipGapError, ModelWithSOS1, ModelWithSOS2, SolutionStatus, WithInitialSolution, WithMipGap,
+    WithTimeLimit,
 };
 use crate::variable::{UnsolvedProblem, VariableDefinition};
 use crate::{Constraint, Variable};
@@ -230,6 +231,19 @@ impl ModelWithSOS1 for CoinCbcProblem {
             .into_iter()
             .map(|(var, weight)| (columns[var.index()], weight));
         self.model.add_sos1(cols_and_weights);
+        self.columns = columns;
+        self.has_sos = true;
+    }
+}
+
+impl ModelWithSOS2 for CoinCbcProblem {
+    fn add_sos2<I: IntoAffineExpression>(&mut self, variables: I) {
+        let columns = std::mem::take(&mut self.columns);
+        let cols_and_weights = variables
+            .linear_coefficients()
+            .into_iter()
+            .map(|(var, weight)| (columns[var.index()], weight));
+        self.model.add_sos2(cols_and_weights);
         self.columns = columns;
         self.has_sos = true;
     }
